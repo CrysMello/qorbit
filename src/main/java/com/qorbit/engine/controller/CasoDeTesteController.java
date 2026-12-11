@@ -96,8 +96,7 @@ public class CasoDeTesteController {
             if (caso.getNome() == null || caso.getNome().isBlank())
                 return ResponseEntity.badRequest().body(Map.of("erro", "Nome é obrigatório"));
 
-            long total = casoRepo.count();
-            caso.setCodigo("CT-" + String.format("%02d", total + 1));
+            caso.setCodigo(casoRepo.gerarProximoCodigo());
             caso.setStatus("ATIVO");
             caso.setUsuario(usuario);
 

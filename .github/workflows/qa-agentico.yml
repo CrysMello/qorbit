@@ -1,0 +1,158 @@
+name: QA agêntico
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'pom.xml'
+  workflow_dispatch:
+    inputs:
+      modulo:
+        description: 'Módulo QA'
+        required: true
+        default: 'casos'
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref }}
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: qa/package-lock.json
+
+      - name: Preparar Playwright
+        working-directory: qa
+        run: |
+          npm install
+          npx playwright install --with-deps chromium
+
+      - name: Subir aplicação
+        run: bash qa/scripts/subir-app.sh
+
+      - name: Preparar contexto Gemini
+        id: contexto
+        env:
+          MODULO: ${{ inputs.modulo || 'casos' }}
+          PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+          PR_HEAD: ${{ github.head_ref || '' }}
+        run: |
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            git fetch origin main
+            echo "ALVO=PR $PR_NUMBER (${PR_HEAD})" >> "$GITHUB_OUTPUT"
+            echo "INSTRUCAO=Analise somente git diff --name-only origin/main...HEAD." >> "$GITHUB_OUTPUT"
+          else
+            echo "ALVO=execução manual do módulo $MODULO" >> "$GITHUB_OUTPUT"
+            echo "INSTRUCAO=Analise o módulo informado: $MODULO." >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Executar agente Gemini
+        uses: google-github-actions/run-gemini-cli@v0
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_CLI_TRUST_WORKSPACE: 'true'
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+          gemini_cli_version: latest
+          prompt: |
+            Leia GEMINI.md e siga todas as suas seis etapas.
+            ${{ steps.contexto.outputs.INSTRUCAO }}
+            Alvo: ${{ steps.contexto.outputs.ALVO }}.
+            Suba e teste em http://localhost:18080; nunca use qorbit.duckdns.org.
+            Crie ou atualize qa/casos, qa/tests e qa/relatorios.
+            Não altere src/main/**, não afrouxe asserções e não use test.skip.
+
+      - name: Executar Playwright
+        id: playwright
+        continue-on-error: true
+        working-directory: qa
+        run: npx playwright test
+
+      - name: Registrar falha técnica
+        if: steps.playwright.outcome == 'failure'
+        run: echo "Playwright terminou com falhas; consulte os artefatos e o relatório QA."
+
+      - name: Preparar resumo
+        if: always()
+        run: |
+          if [[ ! -f qa/relatorios/ultimo-resumo.md ]]; then
+            printf '%s\n' '# Resumo QA' '- AMBIENTE: relatório não produzido pelo agente.' > qa/relatorios/ultimo-resumo.md
+          fi
+          cat qa/relatorios/ultimo-resumo.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comentar no PR
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh pr comment "${{ github.event.pull_request.number }}" --body-file qa/relatorios/ultimo-resumo.md
+
+      - name: Criar branch com testes gerados
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            NUMBER="${{ github.event.pull_request.number }}"
+            BASE="${{ github.head_ref }}"
+          else
+            NUMBER="manual"
+            BASE="main"
+          fi
+          BRANCH="qa/testes-pr-$NUMBER"
+          git switch -C "$BRANCH"
+          git add qa/casos qa/tests qa/relatorios qa/package.json qa/package-lock.json qa/playwright.config.ts qa/fixtures.ts qa/README.md GEMINI.md
+          if ! git diff --cached --quiet; then
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -m "test: adicionar cobertura QA agêntica" \
+              -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+            git push --force-with-lease --set-upstream origin "$BRANCH"
+            gh pr create \
+              --repo "${{ github.repository }}" \
+              --head "$BRANCH" \
+              --base "$BASE" \
+              --title "QA agêntico: casos e Playwright" \
+              --body "Cobertura gerada pelo agente QA agêntico. Consulte os artefatos e o relatório em qa/relatorios."
+          fi
+
+      - name: Parar aplicação
+        if: always()
+        run: bash qa/scripts/parar-app.sh
+
+      - name: Upload artefatos QA
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-artifacts-${{ github.run_number }}
+          if-no-files-found: warn
+          path: |
+            qa/playwright-report
+            qa/test-results
+            qa/relatorios
+            qa/app.log

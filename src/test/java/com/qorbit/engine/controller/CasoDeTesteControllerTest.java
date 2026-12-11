@@ -118,6 +118,34 @@ class CasoDeTesteControllerTest {
     }
 
     @Test
+    @DisplayName("POST /api/casos — não reutilizar código após exclusão")
+    void postCaso_naoDeveReutilizarCodigoAposExclusao() throws Exception {
+        CasoDeTeste casoA = salvarCaso("Caso A", "Geral");
+        casoA.setCodigo("CT-01");
+        casoA = casoRepo.save(casoA);
+
+        CasoDeTeste casoB = salvarCaso("Caso B", "Geral");
+        casoB.setCodigo("CT-02");
+        casoB = casoRepo.save(casoB);
+
+        casoRepo.delete(casoA);
+
+        CasoDeTeste novo = new CasoDeTeste();
+        novo.setNome("Caso C");
+        novo.setModulo("Geral");
+
+        String response = mockMvc.perform(post("/api/casos")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(novo)))
+            .andExpect(status().isOk())
+            .andReturn().getResponse().getContentAsString();
+
+        CasoDeTeste salvo = objectMapper.readValue(response, CasoDeTeste.class);
+        assertThat(salvo.getCodigo()).isEqualTo("CT-03");
+        assertThat(salvo.getCodigo()).isNotEqualTo(casoB.getCodigo());
+    }
+
+    @Test
     @DisplayName("POST /api/casos — deve criar caso com steps e numerar automaticamente")
     void postCaso_deveCriarComStepsNumerados() throws Exception {
         StepTeste step1 = new StepTeste();

@@ -121,7 +121,7 @@ public class GravacaoService {
         caso.setNome(nomeCaso != null && !nomeCaso.isBlank() ? nomeCaso : "Gravacao_" + System.currentTimeMillis());
         caso.setModulo(modulo != null && !modulo.isBlank() ? modulo : "Gravado");
         caso.setUrlAlvo(urlBase);
-        caso.setCodigo("CT-" + String.format("%02d", casoRepo.count() + 1));
+        caso.setCodigo(casoRepo.gerarProximoCodigo());
         caso.setStatus("ATIVO");
         caso.setUsuario(usuario);
 
