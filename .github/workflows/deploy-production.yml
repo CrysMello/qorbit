@@ -12,6 +12,10 @@ jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
     environment: production
+    env:
+      PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST || secrets.SSH_HOST }}
+      PROD_SSH_USER: ${{ secrets.PROD_SSH_USER || secrets.SSH_USER }}
+      PROD_SSH_PORT: ${{ secrets.PROD_SSH_PORT || secrets.SSH_PORT || '22' }}
 
     steps:
       - name: Checkout
@@ -19,13 +23,17 @@ jobs:
 
       - name: Debug secrets (sem vazar valor)
         run: |
-          echo "Tamanho SSH_USER: ${#SSH_USER}"
-          echo "Tamanho SSH_HOST: ${#SSH_HOST}"
-          echo "Tamanho SSH_PORT: ${#SSH_PORT}"
-        env:
-          SSH_USER: ${{ secrets.SSH_USER }}
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_PORT: ${{ secrets.SSH_PORT }}
+          echo "Tamanho PROD_SSH_USER: ${#PROD_SSH_USER}"
+          echo "Tamanho PROD_SSH_HOST: ${#PROD_SSH_HOST}"
+          echo "Tamanho PROD_SSH_PORT: ${#PROD_SSH_PORT}"
+          if [[ -z "$PROD_SSH_HOST" ]]; then
+            echo "::error::Configure PROD_SSH_HOST (ou o secret legado SSH_HOST) no ambiente production."
+            exit 1
+          fi
+          if [[ -z "$PROD_SSH_USER" ]]; then
+            echo "::error::Configure PROD_SSH_USER (ou o secret legado SSH_USER) no ambiente production."
+            exit 1
+          fi
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -42,24 +50,24 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "$PROD_SSH_PRIVATE_KEY" | sed 's/\r$//' > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
-          ssh-keyscan -p "${{ secrets.PROD_SSH_PORT || '22' }}" "${{ secrets.PROD_SSH_HOST }}" >> ~/.ssh/known_hosts
+          ssh-keyscan -p "$PROD_SSH_PORT" "$PROD_SSH_HOST" >> ~/.ssh/known_hosts
         env:
           PROD_SSH_PRIVATE_KEY: ${{ secrets.PROD_SSH_PRIVATE_KEY }}
 
       - name: Verify SSH access
         run: |
-          ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=no -p "${{ secrets.PROD_SSH_PORT || '22' }}" "${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}" echo SSH_OK
+          ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=no -p "$PROD_SSH_PORT" "$PROD_SSH_USER@$PROD_SSH_HOST" echo SSH_OK
 
       - name: Copy artifact to server
         run: |
-          ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=no -p "${{ secrets.PROD_SSH_PORT || '22' }}" "${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}" mkdir -p "${{ secrets.PROD_DEPLOY_PATH }}/releases/${{ github.run_id }}"
-          scp -i ~/.ssh/id_ed25519 -P "${{ secrets.PROD_SSH_PORT || '22' }}" target/*.jar "${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}:${{ secrets.PROD_DEPLOY_PATH }}/releases/${{ github.run_id }}/"
+          ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=no -p "$PROD_SSH_PORT" "$PROD_SSH_USER@$PROD_SSH_HOST" mkdir -p "${{ secrets.PROD_DEPLOY_PATH }}/releases/${{ github.run_id }}"
+          scp -i ~/.ssh/id_ed25519 -P "$PROD_SSH_PORT" target/*.jar "$PROD_SSH_USER@$PROD_SSH_HOST:${{ secrets.PROD_DEPLOY_PATH }}/releases/${{ github.run_id }}/"
 
       - name: Copy deployment script
         run: |
-          scp -i ~/.ssh/id_ed25519 -P "${{ secrets.PROD_SSH_PORT || '22' }}" .github/scripts/deploy-production.sh "${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}:${{ secrets.PROD_DEPLOY_PATH }}/releases/${{ github.run_id }}/"
+          scp -i ~/.ssh/id_ed25519 -P "$PROD_SSH_PORT" .github/scripts/deploy-production.sh "$PROD_SSH_USER@$PROD_SSH_HOST:${{ secrets.PROD_DEPLOY_PATH }}/releases/${{ github.run_id }}/"
 
       - name: Deploy and restart application
         run: |
           RELEASE_DIR="${{ secrets.PROD_DEPLOY_PATH }}/releases/${{ github.run_id }}"
-          ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=no -p "${{ secrets.PROD_SSH_PORT || '22' }}" "${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}" "chmod +x '$RELEASE_DIR/deploy-production.sh' && bash '$RELEASE_DIR/deploy-production.sh' '$RELEASE_DIR' '${{ secrets.PROD_DEPLOY_PATH }}' '${{ vars.APP_NAME || 'qorbit-engine' }}' '${{ vars.APP_PORT || '8080' }}' '${{ vars.APP_SERVICE || 'qorbit' }}'"
+          ssh -i ~/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=no -p "$PROD_SSH_PORT" "$PROD_SSH_USER@$PROD_SSH_HOST" "chmod +x '$RELEASE_DIR/deploy-production.sh' && bash '$RELEASE_DIR/deploy-production.sh' '$RELEASE_DIR' '${{ secrets.PROD_DEPLOY_PATH }}' '${{ vars.APP_NAME || 'qorbit-engine' }}' '${{ vars.APP_PORT || '8080' }}' '${{ vars.APP_SERVICE || 'qorbit' }}'"
